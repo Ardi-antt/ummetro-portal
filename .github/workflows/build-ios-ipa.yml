@@ -1,0 +1,70 @@
+name: Build iOS IPA & Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+permissions:
+  contents: write
+
+jobs:
+  build_android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build apk --release
+      - name: Rename APK for release
+        run: cp build/app/outputs/flutter-apk/app-release.apk ummetro-portal-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ummetro-portal-android-apk
+          path: ummetro-portal-android.apk
+
+  build_ios_unsigned:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r ummetro-portal-ios-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ummetro-portal-ios-unsigned-ipa
+          path: ummetro-portal-ios-unsigned.ipa
+
+  publish_release:
+    needs: [build_android, build_ios_unsigned]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: UMMetro Portal (APK & IPA)
+          body: |
+            Unduhan otomatis untuk Android (`.apk`) dan iOS (`.ipa` unsigned).
+          files: |
+            artifacts/ummetro-portal-android.apk
+            artifacts/ummetro-portal-ios-unsigned.ipa

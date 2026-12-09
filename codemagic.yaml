@@ -1,0 +1,22 @@
+workflows:
+  ummetro-ios-release:
+    name: UMMetro Portal iOS Build
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Get Flutter packages
+        script: flutter pub get
+      - name: Flutter build ios (no codesign)
+        script: flutter build ios --release --no-codesign
+      - name: Package IPA
+        script: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/
+          zip -r ummetro-portal-unsigned.ipa Payload
+    artifacts:
+      - ummetro-portal-unsigned.ipa
+      - build/ios/iphoneos/*.app
