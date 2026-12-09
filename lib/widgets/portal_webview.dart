@@ -33,11 +33,39 @@ class PortalWebViewState extends State<PortalWebView>
 
   double _progress = 0;
   bool _hasError = false;
+  bool _wideMode = false;
   String? _errorDescription;
   String _currentUrl = '';
 
   @override
   bool get wantKeepAlive => true;
+
+  bool get isWideMode => _wideMode;
+
+  InAppWebViewSettings _buildSettings({required bool wideMode}) {
+    return InAppWebViewSettings(
+      javaScriptEnabled: true,
+      domStorageEnabled: true,
+      databaseEnabled: true,
+      thirdPartyCookiesEnabled: true,
+      useOnDownloadStart: true,
+      allowFileAccess: true,
+      allowContentAccess: true,
+      supportMultipleWindows: true,
+      javaScriptCanOpenWindowsAutomatically: true,
+      supportZoom: true,
+      builtInZoomControls: true,
+      displayZoomControls: false,
+      useHybridComposition: true,
+      mediaPlaybackRequiresUserGesture: false,
+      allowsInlineMediaPlayback: true,
+      useWideViewPort: true,
+      loadWithOverviewMode: wideMode,
+      preferredContentMode: wideMode
+          ? UserPreferredContentMode.DESKTOP
+          : UserPreferredContentMode.RECOMMENDED,
+    );
+  }
 
   @override
   void initState() {
@@ -93,6 +121,20 @@ class PortalWebViewState extends State<PortalWebView>
     await loadUrl(widget.initialUrl);
   }
 
+  Future<void> scrollToTop() async {
+    await _controller?.scrollTo(x: 0, y: 0, animated: true);
+  }
+
+  Future<bool> toggleWideMode() async {
+    final next = !_wideMode;
+    if (mounted) {
+      setState(() => _wideMode = next);
+    }
+    await _controller?.setSettings(settings: _buildSettings(wideMode: next));
+    await _controller?.reload();
+    return next;
+  }
+
   Future<CallAsyncJavaScriptResult?> runAsyncJs(String functionBody) async {
     final controller = _controller;
     if (controller == null) return null;
@@ -114,7 +156,7 @@ class PortalWebViewState extends State<PortalWebView>
     final launched = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!launched && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Tidak dapat membuka tautan: ${uri.toString()}')),
+        const SnackBar(content: Text('Tidak dapat membuka aplikasi tujuan.')),
       );
     }
   }
@@ -136,11 +178,11 @@ class PortalWebViewState extends State<PortalWebView>
           SnackBar(content: Text('Berkas siap disimpan/dibagikan: $savedName')),
         );
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Unduhan dialihkan ke browser: $e'),
+            content: const Text('Unduhan gagal, coba buka lewat pengelola unduhan HP.'),
             action: SnackBarAction(
               label: 'Buka',
               onPressed: () => _openExternal(request.url),
@@ -158,6 +200,22 @@ class PortalWebViewState extends State<PortalWebView>
     return PortalConfig.isInternalHost(host) || host.endsWith('ummetro.ac.id');
   }
 
+  Future<void> _injectNativeFeelCss(InAppWebViewController controller) async {
+    try {
+      await controller.evaluateJavascript(
+        source: '''
+          (function() {
+            if (document.getElementById('ummetro-app-polish')) return;
+            var style = document.createElement('style');
+            style.id = 'ummetro-app-polish';
+            style.textContent = 'html, body { overscroll-behavior-y: contain; -webkit-tap-highlight-color: transparent; }';
+            (document.head || document.documentElement).appendChild(style);
+          })();
+        ''',
+      );
+    } catch (_) {}
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -168,23 +226,7 @@ class PortalWebViewState extends State<PortalWebView>
         InAppWebView(
           initialUrlRequest: URLRequest(url: WebUri(widget.initialUrl)),
           pullToRefreshController: _pullToRefreshController,
-          initialSettings: InAppWebViewSettings(
-            javaScriptEnabled: true,
-            domStorageEnabled: true,
-            databaseEnabled: true,
-            thirdPartyCookiesEnabled: true,
-            useOnDownloadStart: true,
-            allowFileAccess: true,
-            allowContentAccess: true,
-            supportMultipleWindows: true,
-            javaScriptCanOpenWindowsAutomatically: true,
-            supportZoom: true,
-            builtInZoomControls: true,
-            displayZoomControls: false,
-            useHybridComposition: true,
-            mediaPlaybackRequiresUserGesture: false,
-            allowsInlineMediaPlayback: true,
-          ),
+          initialSettings: _buildSettings(wideMode: _wideMode),
           onWebViewCreated: (controller) {
             _controller = controller;
           },
@@ -204,6 +246,7 @@ class PortalWebViewState extends State<PortalWebView>
               _progress = 1.0;
               _currentUrl = url?.toString() ?? _currentUrl;
             });
+            await _injectNativeFeelCss(controller);
             await _notifyNavState();
             if (widget.onPageReady != null) {
               await widget.onPageReady!(controller, url);
@@ -285,7 +328,7 @@ class PortalWebViewState extends State<PortalWebView>
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'Gagal memuat ${widget.portalName}',
+                        'Gagal terhubung ke ${widget.portalName}',
                         style: Theme.of(context).textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w600,
                             ),
@@ -294,7 +337,7 @@ class PortalWebViewState extends State<PortalWebView>
                       const SizedBox(height: 8),
                       Text(
                         _errorDescription?.isNotEmpty == true
-                            ? _errorDescription!
+                            ? 'Pastikan koneksi internet aktif lalu coba muat ulang.'
                             : 'Periksa koneksi internet Anda atau coba muat ulang beberapa saat lagi.',
                         style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                               color: colorScheme.onSurfaceVariant,
@@ -313,9 +356,9 @@ class PortalWebViewState extends State<PortalWebView>
                             label: const Text('Coba Lagi'),
                           ),
                           OutlinedButton.icon(
-                            onPressed: () => _openExternal(Uri.parse(_currentUrl)),
-                            icon: const Icon(Icons.open_in_browser),
-                            label: const Text('Buka di Browser'),
+                            onPressed: goHome,
+                            icon: const Icon(Icons.home_outlined),
+                            label: const Text('Halaman Awal'),
                           ),
                         ],
                       ),
