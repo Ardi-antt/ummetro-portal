@@ -11,12 +11,15 @@ class PortalWebView extends StatefulWidget {
   final String portalName;
   final void Function(String? title, String? url, bool canGoBack, bool canGoForward)?
       onNavigationStateChanged;
+  final Future<void> Function(InAppWebViewController controller, Uri? url)?
+      onPageReady;
 
   const PortalWebView({
     super.key,
     required this.initialUrl,
     required this.portalName,
     this.onNavigationStateChanged,
+    this.onPageReady,
   });
 
   @override
@@ -88,6 +91,12 @@ class PortalWebViewState extends State<PortalWebView>
 
   Future<void> goHome() async {
     await loadUrl(widget.initialUrl);
+  }
+
+  Future<CallAsyncJavaScriptResult?> runAsyncJs(String functionBody) async {
+    final controller = _controller;
+    if (controller == null) return null;
+    return controller.callAsyncJavaScript(functionBody: functionBody);
   }
 
   String get currentUrl => _currentUrl;
@@ -196,6 +205,9 @@ class PortalWebViewState extends State<PortalWebView>
               _currentUrl = url?.toString() ?? _currentUrl;
             });
             await _notifyNavState();
+            if (widget.onPageReady != null) {
+              await widget.onPageReady!(controller, url);
+            }
           },
           onProgressChanged: (controller, progress) {
             if (!mounted) return;

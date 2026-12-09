@@ -3,16 +3,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/portal_config.dart';
 import '../models/class_reminder.dart';
+import '../models/spada_deadline.dart';
 import '../services/notification_service.dart';
+import '../services/spada_sync_service.dart';
 
 class ToolsScreen extends StatefulWidget {
   final void Function(int tabIndex, String url) onOpenPortalUrl;
   final Future<void> Function() onClearSession;
+  final Future<void> Function() onSyncSpadaNow;
 
   const ToolsScreen({
     super.key,
     required this.onOpenPortalUrl,
     required this.onClearSession,
+    required this.onSyncSpadaNow,
   });
 
   @override
@@ -23,10 +27,12 @@ class _ToolsScreenState extends State<ToolsScreen> {
   static const String _storageKey = 'ummetro_class_reminders_v1';
   List<ClassReminder> _reminders = [];
   bool _loading = true;
+  bool _syncing = false;
 
   @override
   void initState() {
     super.initState();
+    SpadaSyncService.instance.ensureLoaded();
     _loadReminders();
   }
 
@@ -48,6 +54,18 @@ class _ToolsScreenState extends State<ToolsScreen> {
   Future<void> _saveReminders() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_storageKey, ClassReminder.encodeList(_reminders));
+  }
+
+  Future<void> _handleSyncSpada() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      await widget.onSyncSpadaNow();
+    } finally {
+      if (mounted) {
+        setState(() => _syncing = false);
+      }
+    }
   }
 
   Future<void> _addReminderDialog() async {
@@ -178,7 +196,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                         Navigator.of(ctx).pop(
                           ClassReminder(
                             id: '$nowMs',
-                            notificationId: nowMs % 100000000,
+                            notificationId: 100000000 + (nowMs % 90000000),
                             courseName: course,
                             portalTarget: portalTarget,
                             dayOfWeek: selectedDay,
@@ -255,7 +273,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Hapus Cache & Cookie Sesi?'),
         content: const Text(
-          'Semua sesi login SIAKAD dan SPADA di aplikasi ini akan dikeluarkan. '
+          'Semua sesi login SIAKAD dan SPADA (termasuk daftar sinkronisasi deadline) akan dikeluarkan. '
           'Gunakan ini jika ingin ganti akun atau halaman mengalami kendala sesi.',
         ),
         actions: [
@@ -278,6 +296,12 @@ class _ToolsScreenState extends State<ToolsScreen> {
         );
       }
     }
+  }
+
+  String _formatSyncTime(DateTime dt) {
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    return 'Terakhir sinkron: ${dt.day}/${dt.month} $hh:$mm WIB';
   }
 
   @override
@@ -358,7 +382,124 @@ class _ToolsScreenState extends State<ToolsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Pengingat Jadwal & Absen',
+                            'Deadline & Absen SPADA (Otomatis)',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(height: 2),
+                          ValueListenableBuilder<DateTime?>(
+                            valueListenable:
+                                SpadaSyncService.instance.lastSyncedNotifier,
+                            builder: (context, lastSync, _) {
+                              return Text(
+                                lastSync != null
+                                    ? _formatSyncTime(lastSync)
+                                    : 'Otomatis mendeteksi tugas/absen saat Anda login di tab SPADA (notif H-1 hari & H-2 jam).',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: colorScheme.onSurfaceVariant,
+                                    ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: _syncing ? null : _handleSyncSpada,
+                      icon: _syncing
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.sync, size: 18),
+                      label: const Text('Sinkron'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ValueListenableBuilder<List<SpadaDeadline>>(
+                  valueListenable: SpadaSyncService.instance.deadlinesNotifier,
+                  builder: (context, items, _) {
+                    if (items.isEmpty) {
+                      return Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: colorScheme.surfaceContainerHighest
+                              .withAlpha(110),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Text(
+                          'Belum ada deadline/absen SPADA yang tersinkron.\n'
+                          'Masuk ke tab SPADA dan login akun Anda, maka tugas & absen mendatang otomatis muncul dan dijadwalkan ke notifikasi HP.',
+                        ),
+                      );
+                    }
+                    return Column(
+                      children: items.map((item) {
+                        return Card(
+                          elevation: 0,
+                          color: colorScheme.surfaceContainerLow,
+                          margin: const EdgeInsets.only(bottom: 8),
+                          child: ListTile(
+                            onTap: () => widget.onOpenPortalUrl(0, item.url),
+                            leading: CircleAvatar(
+                              backgroundColor: colorScheme.primaryContainer,
+                              foregroundColor: colorScheme.onPrimaryContainer,
+                              child: Icon(
+                                item.moduleType == 'attendance'
+                                    ? Icons.fact_check_outlined
+                                    : item.moduleType == 'quiz'
+                                        ? Icons.quiz_outlined
+                                        : Icons.assignment_outlined,
+                                size: 20,
+                              ),
+                            ),
+                            title: Text(
+                              item.title,
+                              style: const TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                            subtitle: Text(
+                              '${item.typeLabel} • ${item.courseName}\nBatas: ${item.formattedDueDate}',
+                            ),
+                            isThreeLine: true,
+                            trailing: Switch(
+                              value: item.enabled,
+                              onChanged: (v) => SpadaSyncService.instance
+                                  .toggleDeadline(item, v),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pengingat Jadwal Kuliah (Manual)',
                             style: Theme.of(context)
                                 .textTheme
                                 .titleMedium
@@ -366,7 +507,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Berjalan lokal di HP Anda tanpa akun/server luar.',
+                            'Pengingat mingguan lokal sesuai jadwal KRS Anda.',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodySmall
@@ -394,7 +535,7 @@ class _ToolsScreenState extends State<ToolsScreen> {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Text(
-                      'Belum ada jadwal pengingat.\nTekan "Tambah" untuk membuat pengingat mingguan absen atau pengumpulan tugas.',
+                      'Belum ada jadwal pengingat mingguan.\nTekan "Tambah" untuk membuat jadwal kuliah rutin.',
                     ),
                   )
                 else

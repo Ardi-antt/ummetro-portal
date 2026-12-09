@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ummetro_portal/config/portal_config.dart';
 import 'package:ummetro_portal/models/class_reminder.dart';
+import 'package:ummetro_portal/models/spada_deadline.dart';
 
 void main() {
   test('PortalConfig recognizes internal UM Metro hosts', () {
@@ -30,5 +31,22 @@ void main() {
     expect(decoded.first.courseName, 'Pemrograman Mobile');
     expect(decoded.first.dayLabel, 'Selasa');
     expect(decoded.first.formattedTime, '08:30 WIB');
+  });
+
+  test('SpadaDeadline JSON serialization and labels', () {
+    final due = DateTime(2026, 12, 15, 23, 59).millisecondsSinceEpoch;
+    final item = SpadaDeadline(
+      id: 'moodle_42',
+      title: 'Tugas 3 API',
+      courseName: 'Pemrograman Mobile',
+      moduleType: 'assign',
+      dueDateMs: due,
+      url: 'https://spada.ummetro.ac.id/mod/assign/view.php?id=42',
+    );
+
+    final decoded = SpadaDeadline.decodeList(SpadaDeadline.encodeList([item]));
+    expect(decoded.length, 1);
+    expect(decoded.first.typeLabel, 'Tugas');
+    expect(decoded.first.formattedDueDate, '15 Des 2026, 23:59 WIB');
   });
 }

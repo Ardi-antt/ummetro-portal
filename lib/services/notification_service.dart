@@ -5,6 +5,7 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../models/class_reminder.dart';
+import '../models/spada_deadline.dart';
 
 class NotificationService {
   NotificationService._();
@@ -142,6 +143,93 @@ class NotificationService {
     for (final item in reminders) {
       await syncReminder(item);
     }
+  }
+
+  static int deadlineBaseNotificationId(String deadlineId) {
+    var hash = 0;
+    for (final code in deadlineId.codeUnits) {
+      hash = ((hash * 31) + code) & 0x01FFFFFF;
+    }
+    return 200000000 + (hash * 4);
+  }
+
+  Future<void> cancelDeadlineNotifications(SpadaDeadline deadline) async {
+    await init();
+    final baseId = deadlineBaseNotificationId(deadline.id);
+    await _plugin.cancel(id: baseId);
+    await _plugin.cancel(id: baseId + 1);
+    await _plugin.cancel(id: baseId + 2);
+  }
+
+  Future<int> syncSingleDeadline(SpadaDeadline deadline) async {
+    await init();
+    await cancelDeadlineNotifications(deadline);
+    if (!deadline.enabled) return 0;
+
+    final now = tz.TZDateTime.now(tz.local);
+    final due = tz.TZDateTime.fromMillisecondsSinceEpoch(
+      tz.local,
+      deadline.dueDateMs,
+    );
+    if (!due.isAfter(now)) return 0;
+
+    await requestPermissions();
+    final baseId = deadlineBaseNotificationId(deadline.id);
+    final payload = 'spada_url|${deadline.url}';
+    var scheduledCount = 0;
+
+    final oneDayBefore = due.subtract(const Duration(hours: 24));
+    if (oneDayBefore.isAfter(now.add(const Duration(minutes: 1)))) {
+      await _plugin.zonedSchedule(
+        id: baseId,
+        title: 'Besok Batas ${deadline.typeLabel}: ${deadline.title}',
+        body: '${deadline.courseName} • Batas ${deadline.formattedDueDate}',
+        scheduledDate: oneDayBefore,
+        notificationDetails: _details(),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: payload,
+      );
+      scheduledCount++;
+    }
+
+    final twoHoursBefore = due.subtract(const Duration(hours: 2));
+    if (twoHoursBefore.isAfter(now.add(const Duration(minutes: 1)))) {
+      await _plugin.zonedSchedule(
+        id: baseId + 1,
+        title: '2 Jam Lagi! ${deadline.typeLabel}: ${deadline.title}',
+        body: '${deadline.courseName} • Segera buka SPADA sebelum ${deadline.formattedDueDate}',
+        scheduledDate: twoHoursBefore,
+        notificationDetails: _details(),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        payload: payload,
+      );
+      scheduledCount++;
+    } else {
+      final fifteenMinsBefore = due.subtract(const Duration(minutes: 15));
+      if (fifteenMinsBefore.isAfter(now.add(const Duration(minutes: 1)))) {
+        await _plugin.zonedSchedule(
+          id: baseId + 2,
+          title: '15 Menit Lagi! ${deadline.typeLabel}: ${deadline.title}',
+          body: '${deadline.courseName} • Tutup pukul ${deadline.formattedDueDate}',
+          scheduledDate: fifteenMinsBefore,
+          notificationDetails: _details(),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          payload: payload,
+        );
+        scheduledCount++;
+      }
+    }
+
+    return scheduledCount;
+  }
+
+  Future<int> syncAllDeadlines(List<SpadaDeadline> deadlines) async {
+    await init();
+    var total = 0;
+    for (final item in deadlines) {
+      total += await syncSingleDeadline(item);
+    }
+    return total;
   }
 
   tz.TZDateTime _nextInstanceOfDayAndTime(int dayOfWeek, int hour, int minute) {

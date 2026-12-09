@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../config/portal_config.dart';
 import '../services/notification_service.dart';
+import '../services/spada_sync_service.dart';
 import '../widgets/portal_webview.dart';
 import 'tools_screen.dart';
 
@@ -21,6 +22,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   int _currentIndex = 0;
   DateTime? _lastBackPress;
+  DateTime? _lastAutoSyncAt;
+  bool _syncingSpada = false;
 
   String _spadaSubtitle = 'spada.ummetro.ac.id';
   String _siakadSubtitle = 'siakad.ummetro.ac.id';
@@ -32,16 +35,22 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    SpadaSyncService.instance.ensureLoaded();
     NotificationService.instance.init(
-      onTapNotification: (payload) {
-        if (!mounted) return;
-        if (payload == 'siakad') {
-          setState(() => _currentIndex = 1);
-        } else if (payload == 'spada') {
-          setState(() => _currentIndex = 0);
-        }
-      },
+      onTapNotification: _handleNotificationPayload,
     );
+  }
+
+  void _handleNotificationPayload(String? payload) {
+    if (!mounted || payload == null) return;
+    if (payload == 'siakad') {
+      setState(() => _currentIndex = 1);
+    } else if (payload == 'spada') {
+      setState(() => _currentIndex = 0);
+    } else if (payload.startsWith('spada_url|')) {
+      final targetUrl = payload.substring('spada_url|'.length);
+      _openPortalShortcut(0, targetUrl);
+    }
   }
 
   PortalWebViewState? get _activeWebView {
@@ -98,6 +107,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _clearAllSessions() async {
     await CookieManager.instance().deleteAllCookies();
     await InAppWebViewController.clearAllCache();
+    await SpadaSyncService.instance.clearAll();
     await _spadaKey.currentState?.loadUrl(PortalConfig.spadaHomeUrl);
     await _siakadKey.currentState?.loadUrl(PortalConfig.siakadLoginUrl);
   }
@@ -111,6 +121,85 @@ class _HomeScreenState extends State<HomeScreen> {
         _siakadKey.currentState?.loadUrl(url);
       }
     });
+  }
+
+  Future<void> _syncSpada({
+    InAppWebViewController? controller,
+    Uri? url,
+    bool manual = false,
+  }) async {
+    if (_syncingSpada) return;
+    if (!manual && _lastAutoSyncAt != null) {
+      if (DateTime.now().difference(_lastAutoSyncAt!) <
+          const Duration(seconds: 25)) {
+        return;
+      }
+    }
+
+    final host = url?.host.toLowerCase();
+    if (!manual && host != null && !host.contains('spada.ummetro.ac.id')) {
+      return;
+    }
+
+    _syncingSpada = true;
+    try {
+      final result = controller != null
+          ? await controller.callAsyncJavaScript(
+              functionBody: SpadaSyncService.extractEventsJs,
+            )
+          : await _spadaKey.currentState
+              ?.runAsyncJs(SpadaSyncService.extractEventsJs);
+
+      final syncResult = await SpadaSyncService.instance.ingestRawResult(
+        result?.value,
+      );
+
+      if (syncResult.loggedIn) {
+        _lastAutoSyncAt = DateTime.now();
+        if (!mounted) return;
+        if (manual) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                syncResult.totalActive > 0
+                    ? 'Sinkron selesai: ${syncResult.totalActive} aktivitas SPADA (${syncResult.notificationsScheduled} pengingat aktif).'
+                    : 'Sudah login SPADA, belum ada tugas/absen mendatang dalam 21 hari ke depan.',
+              ),
+            ),
+          );
+        } else if (syncResult.newlyAdded > 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${syncResult.newlyAdded} deadline/absen baru SPADA dijadwalkan ke notifikasi HP.',
+              ),
+            ),
+          );
+        }
+      } else if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Silakan login di tab SPADA terlebih dahulu untuk menyinkronkan tugas & absen.',
+            ),
+            action: SnackBarAction(
+              label: 'Buka SPADA',
+              onPressed: () => setState(() => _currentIndex = 0),
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal menyinkronkan SPADA. Pastikan halaman SPADA sudah termuat.'),
+          ),
+        );
+      }
+    } finally {
+      _syncingSpada = false;
+    }
   }
 
   Future<void> _handleSystemBack() async {
@@ -201,6 +290,8 @@ class _HomeScreenState extends State<HomeScreen> {
                     onSelected: (value) async {
                       if (value == 'home') {
                         await _activeWebView?.goHome();
+                      } else if (value == 'sync') {
+                        await _syncSpada(manual: true);
                       } else if (value == 'browser') {
                         await _openInExternalBrowser();
                       } else if (value == 'clear') {
@@ -214,8 +305,8 @@ class _HomeScreenState extends State<HomeScreen> {
                         }
                       }
                     },
-                    itemBuilder: (ctx) => const [
-                      PopupMenuItem(
+                    itemBuilder: (ctx) => [
+                      const PopupMenuItem(
                         value: 'home',
                         child: ListTile(
                           dense: true,
@@ -224,7 +315,17 @@ class _HomeScreenState extends State<HomeScreen> {
                           title: Text('Halaman Awal Portal'),
                         ),
                       ),
-                      PopupMenuItem(
+                      if (_currentIndex == 0)
+                        const PopupMenuItem(
+                          value: 'sync',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.notifications_active_outlined),
+                            title: Text('Sinkronkan Deadline SPADA'),
+                          ),
+                        ),
+                      const PopupMenuItem(
                         value: 'browser',
                         child: ListTile(
                           dense: true,
@@ -233,7 +334,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           title: Text('Buka di Browser HP'),
                         ),
                       ),
-                      PopupMenuItem(
+                      const PopupMenuItem(
                         value: 'clear',
                         child: ListTile(
                           dense: true,
@@ -265,6 +366,9 @@ class _HomeScreenState extends State<HomeScreen> {
                   _spadaCanForward = canForward;
                 });
               },
+              onPageReady: (controller, url) async {
+                await _syncSpada(controller: controller, url: url);
+              },
             ),
             PortalWebView(
               key: _siakadKey,
@@ -285,6 +389,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ToolsScreen(
               onOpenPortalUrl: _openPortalShortcut,
               onClearSession: _clearAllSessions,
+              onSyncSpadaNow: () => _syncSpada(manual: true),
             ),
           ],
         ),

@@ -6,7 +6,8 @@ Aplikasi mobile lintas platform (Android & iOS) berbasis Flutter yang menggabung
 - **Tab Terpadu SPADA & SIAKAD:** Pindah antara SPADA dan SIAKAD secara instan tanpa memuat ulang halaman yang sedang dibuka.
 - **Sesi & Cookie Tersimpan:** Login berlangsung langsung ke server resmi UM Metro dan sesi tetap terjaga selama masih valid.
 - **Upload & Unduh Berkas:** Mendukung pemilih berkas (`<input type="file">`) untuk pengumpulan tugas di SPADA serta pengunduhan berkas materi/KRS/KHS dengan dialog simpan/bagikan.
-- **Pengingat Jadwal Kuliah & Absen (Lokal):** Notifikasi mingguan lokal yang disimpan di perangkat tanpa memerlukan server pihak ketiga.
+- **Notifikasi Deadline & Absen SPADA Otomatis:** Saat Anda login dan membuka SPADA di aplikasi, tugas, kuis, dan presensi mendatang otomatis terdeteksi dan dijadwalkan menjadi notifikasi HP (H-1 hari & H-2 jam, atau H-15 menit untuk sesi mendesak). Ketuk notifikasi untuk langsung membuka halaman aktivitas terkait.
+- **Pengingat Jadwal Kuliah & Absen (Manual):** Notifikasi mingguan lokal yang disimpan di perangkat tanpa memerlukan server pihak ketiga.
 - **Kontrol Navigasi Lengkap:** Tombol Kembali/Maju, *pull-to-refresh*, *loading bar*, pintasan cepat, buka di browser eksternal, dan hapus cache/cookie sesi.
 
 ## Lokasi SDK & Cache (Drive D)
