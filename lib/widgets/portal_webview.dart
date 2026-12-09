@@ -61,6 +61,7 @@ class PortalWebViewState extends State<PortalWebView>
       allowsInlineMediaPlayback: true,
       useWideViewPort: true,
       loadWithOverviewMode: wideMode,
+      horizontalScrollBarEnabled: false,
       preferredContentMode: wideMode
           ? UserPreferredContentMode.DESKTOP
           : UserPreferredContentMode.RECOMMENDED,
